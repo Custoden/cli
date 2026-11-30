@@ -1,0 +1,43 @@
+{
+  "name": "custoden",
+  "version": "0.1.0",
+  "description": "Check npm and PyPI packages, GitHub Actions workflows and CI files for supply chain attacks with the free Custoden API",
+  "license": "MIT",
+  "type": "module",
+  "author": "Custoden",
+  "homepage": "https://docs.custoden.com/guides/cli",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Custoden/cli.git"
+  },
+  "bugs": "https://github.com/Custoden/cli/issues",
+  "keywords": [
+    "security",
+    "supply-chain",
+    "npm",
+    "pypi",
+    "malware",
+    "typosquatting",
+    "github-actions",
+    "cli"
+  ],
+  "bin": {
+    "custoden": "src/index.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.2",
+    "typescript": "^7.0.2"
+  }
+}
