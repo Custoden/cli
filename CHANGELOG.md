@@ -2,6 +2,17 @@
 
 All notable changes to the Custoden CLI. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.2.0] - 2026-11-30
+
+### Added
+
+- `lockfile` checks every package in a lockfile, including transitive dependencies, for known malware and vulnerabilities in one request per file.
+- A [pre-commit](https://pre-commit.com) hook (`id: custoden`) that runs `scan --changed` before each commit.
+
+### Changed
+
+- Multi-line finding details are indented under their finding.
+
 ## [0.1.0] - 2026-11-30
 
 ### Added
