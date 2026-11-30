@@ -56,6 +56,7 @@ npx custoden install -D vitest -- --ignore-scripts
 | `--all` | Every locked package, including transitive dependencies |
 | `--only packages,workflows,files` | Limit what is checked |
 | `--max-packages <n>` | Most packages to check (default 50) |
+| `--verbose` | Also list packages without findings |
 
 The API is free and [rate limited](https://docs.custoden.com/getting-started/rate-limits) per IP address. The CLI waits when it reaches the per-minute limit. For large projects, `--changed` keeps scans small.
 
