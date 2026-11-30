@@ -15,6 +15,7 @@ It calls the free [Custoden API](https://docs.custoden.com). No account or API k
 | `custoden check <package...>` | Malware, install-time code, typosquatting, new or unpopular releases and known vulnerabilities |
 | `custoden install <package...>` | Checks the packages, then installs the exact versions that were checked, only if they pass |
 | `custoden scan [dir]` | Checks a local project: dependencies from lockfiles and manifests, workflows and CI files |
+| `custoden lockfile [file...]` | Checks every package in a lockfile for known malware and vulnerabilities |
 | `custoden workflow [file...]` | Analyzes GitHub Actions workflows (default: `.github/workflows`) |
 | `custoden repo <owner/repo>` | Scans a public GitHub repository, like [custoden.com/scan](https://custoden.com/scan) |
 | `custoden runs <owner/repo>` | Analyzes the workflows that actually ran, including ones removed or force-pushed away |
@@ -58,12 +59,37 @@ npx custoden install -D vitest -- --ignore-scripts
 
 The API is free and [rate limited](https://docs.custoden.com/getting-started/rate-limits) per IP address. The CLI waits when it reaches the per-minute limit. For large projects, `--changed` keeps scans small.
 
-### As a pre-commit hook
+## Check a whole lockfile
+
+`custoden lockfile` sends each lockfile to the API and checks every package in it, including transitive dependencies, for known malware and known vulnerabilities in one request per file. It also flags packages installed from git instead of the registry.
+
+```bash
+npx custoden lockfile                  # every supported lockfile in the project
+npx custoden lockfile package-lock.json
+```
+
+Supported: `package-lock.json`, `npm-shrinkwrap.json`, `pnpm-lock.yaml`, `yarn.lock`, `poetry.lock`, `uv.lock` and `requirements*.txt`, up to 5 MB each. Unlike `scan`, this sends the whole file, including any registry URLs in it.
+
+## Pre-commit hooks
+
+With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/Custoden/cli
+    rev: v0.2.0
+    hooks:
+      - id: custoden
+```
+
+With Husky or any other hook manager:
 
 ```bash
 # .husky/pre-commit
 npx custoden scan --changed
 ```
+
+Both run `custoden scan --changed`, which checks new and updated dependencies, workflows and CI files, and blocks the commit when something is at or above the thresholds.
 
 ## Exit codes and CI
 
@@ -79,7 +105,7 @@ For pull requests on GitHub, use the [Custoden GitHub Action](https://github.com
 
 ## Privacy
 
-Package names and versions, workflow files and CI files are analyzed in memory and not stored. See the [privacy policy](https://custoden.com/privacy) and [terms of service](https://custoden.com/terms).
+Package names and versions, lockfiles, workflow files and CI files are analyzed in memory and not stored. See the [privacy policy](https://custoden.com/privacy) and [terms of service](https://custoden.com/terms).
 
 ## License
 
