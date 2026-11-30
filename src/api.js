@@ -2,6 +2,7 @@ export const DEFAULT_BASE_URL = 'https://api.custoden.com'
 export const BATCH_SIZE = 10
 export const FILES_BATCH_SIZE = 10
 export const FILES_BATCH_BYTES = 200 * 1024
+export const LOCKFILE_MAX_BYTES = 5 * 1024 * 1024
 
 export class ApiError extends Error {
   /**
@@ -96,6 +97,8 @@ export function createClient(options) {
      * @returns {Promise<Array<{ input: any, report?: any, error?: { code: string, message: string, details?: any } }>>}
      */
     checkPackages: async (packages) => (await request('/v1/packages/check', { method: 'POST', body: { packages } })).results,
+    /** @param {string} filename @param {string} content At most LOCKFILE_MAX_BYTES. */
+    scanLockfile: (filename, content) => request('/v1/packages/lockfile', { method: 'POST', body: { filename, content } }),
     /** @param {string} workflow */
     analyzeWorkflow: (workflow) => request('/v1/github/workflows/analyze', { method: 'POST', body: { workflow } }),
     /** @param {Array<{ path: string, content: string }>} files At most FILES_BATCH_SIZE files. */

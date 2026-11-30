@@ -91,7 +91,7 @@ export function codeFindingLines(c, file, findings) {
     const line = f.location?.line ?? f.line
     const where = [f.location?.job && `job ${f.location.job}`, f.location?.step && `step "${f.location.step}"`].filter(Boolean).join(', ')
     const out = [`${severityTag(c, f.severity)} ${f.title}  ${c.dim(`${f.path ?? file}${line ? `:${line}` : ''}${where ? ` (${where})` : ''}`)}`]
-    if (f.detail) out.push(`    ${c.dim(sentence(f.detail))}`)
+    if (f.detail) out.push(...sentence(f.detail).split('\n').map((l) => `    ${c.dim(l)}`))
     if (f.remediation) out.push(`    Fix: ${sentence(f.remediation)}`)
     return out
   })

@@ -1,0 +1,8 @@
+- id: custoden
+  name: Custoden
+  description: Check new dependencies, workflows and CI files with the Custoden API before they are committed.
+  entry: custoden scan --changed
+  language: node
+  pass_filenames: false
+  always_run: true
+  stages: [pre-commit]

@@ -22,7 +22,7 @@ const report = (input, verdict = 'ok', extra = {}) => ({
 })
 
 /**
- * @param {{ verdicts?: Record<string, string>, missing?: string[], workflow?: any[], files?: any[], status?: number }} [options]
+ * @param {{ verdicts?: Record<string, string>, missing?: string[], workflow?: any[], files?: any[], lockfile?: any[], status?: number }} [options]
  */
 function harness(options = {}) {
   /** @type {Array<{ url: string, body: any }>} */
@@ -49,6 +49,10 @@ function harness(options = {}) {
             : { input: p, report: report(p, options.verdicts?.[p.name]) },
         ),
       })
+    }
+    if (url.endsWith('/v1/packages/lockfile')) {
+      const findings = options.lockfile ?? []
+      return json(200, { lockfile: { filename: body.filename, ecosystem: 'npm', packages: 3 }, summary: { total: findings.length }, findings, checks: { vulnerabilities: { status: 'complete' } } })
     }
     if (url.endsWith('/v1/github/workflows/analyze')) {
       const findings = options.workflow ?? []
@@ -246,6 +250,26 @@ describe('scan', () => {
     const h = harness()
     assert.equal(await h.run(['scan'], project({ 'README.md': '# hi' })), 0)
     assert.match(h.out.join('\n'), /Nothing to check/)
+    assert.equal(h.calls.length, 0)
+  })
+})
+
+describe('lockfile', () => {
+  it('sends each supported lockfile and fails on findings at the threshold', async () => {
+    const dir = project({ 'package-lock.json': npmLock({ a: '1.0.0' }), 'py/uv.lock': '', 'Pipfile.lock': '{}' })
+    const h = harness({ lockfile: [{ rule: 'known-malicious', severity: 'critical', title: 'a@1.0.0 is a known malicious package', detail: 'Malware.', line: null }] })
+    assert.equal(await h.run(['lockfile'], dir), 1)
+    assert.deepEqual(h.calls.map((c) => c.body.filename), ['package-lock.json', 'uv.lock'])
+    assert.match(h.out.join('\n'), /package-lock\.json  3 packages/)
+    assert.match(h.out.join('\n'), /CRITICAL +a@1\.0\.0 is a known malicious package/)
+
+    const clean = harness()
+    assert.equal(await clean.run(['lockfile', 'package-lock.json'], dir), 0)
+  })
+
+  it('rejects unsupported files before calling the API', async () => {
+    const h = harness()
+    assert.equal(await h.run(['lockfile', 'Cargo.lock']), 2)
     assert.equal(h.calls.length, 0)
   })
 })

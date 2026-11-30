@@ -1,9 +1,9 @@
 import { spawn as nodeSpawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ApiError, BATCH_SIZE, FILES_BATCH_BYTES, FILES_BATCH_SIZE, createClient } from './api.js'
+import { ApiError, BATCH_SIZE, FILES_BATCH_BYTES, FILES_BATCH_SIZE, LOCKFILE_MAX_BYTES, createClient } from './api.js'
 import { codeFindingLines, colors, counts, packageErrorLines, packageLines, repoLines, runsLines } from './output.js'
 import { discover, gitChanges, packageKey, selectPackages } from './project.js'
 import { parseRepository, parseSpec } from './specs.js'
@@ -25,6 +25,7 @@ Usage
   custoden check <package...>       Check npm or PyPI packages before installing them
   custoden install <package...>     Check packages, then install them only if they pass
   custoden scan [dir]               Check a local project: dependencies, workflows and CI files
+  custoden lockfile [file...]       Check every package in lockfiles for known malware and vulnerabilities
   custoden workflow [file...]       Analyze GitHub Actions workflow files
   custoden repo <owner/repo>        Scan a public GitHub repository
   custoden runs <owner/repo>        Analyze the workflows that actually ran in a public repository
@@ -200,6 +201,9 @@ export async function main(argv, io = defaultIo()) {
         return await install(ctx)
       case 'scan':
         return await scan(ctx)
+      case 'lockfile':
+      case 'lockfiles':
+        return await lockfile(ctx)
       case 'workflow':
       case 'workflows':
         return await workflow(ctx)
@@ -403,7 +407,7 @@ async function scan(ctx) {
     packageTotal = selection.packages.length
     const specs = selection.packages.slice(0, maxPackages)
     if (packageTotal > maxPackages) {
-      notes.push(`Checked ${maxPackages} of ${packageTotal} packages. Raise --max-packages, or use --changed to check only new and updated packages.`)
+      notes.push(`Checked ${maxPackages} of ${packageTotal} packages. Raise --max-packages, use --changed to check only new and updated packages, or run custoden lockfile to check every locked package for known malware and vulnerabilities in one request.`)
       incomplete = true
     }
     if (specs.length) progress(`Checking ${plural(specs.length, 'package')}...`)
@@ -508,6 +512,51 @@ async function scan(ctx) {
   const summary = `${[parts.has('packages') && `${plural(flagged, 'package')} flagged`, codeParts && `${plural(codeFindings.length, 'finding')} in ${codeParts}`].filter(Boolean).join(', ')}.`
   io.out(failed ? c.red(`Failed: ${summary}`) : summary)
   return failed ? EXIT.failed : incomplete ? EXIT.error : EXIT.ok
+}
+
+const API_LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'poetry.lock', 'uv.lock']
+/** @param {string} path */
+const apiLockfile = (path) => API_LOCKFILES.includes(basename(path)) || /^requirements[\w.-]*\.txt$/.test(basename(path))
+
+/** @param {Context} ctx */
+async function lockfile(ctx) {
+  let files = ctx.args
+  if (!files.length) {
+    files = (await discover(ctx.io.cwd)).lockfiles.filter(apiLockfile)
+    if (!files.length) throw new UsageError('No lockfile given, and none found.')
+  }
+  for (const file of files) {
+    if (!apiLockfile(file)) throw new UsageError(`${file} is not supported. Use one of: ${API_LOCKFILES.join(', ')}, requirements.txt.`)
+  }
+  /** @type {Array<{ file: string, report?: any, error?: string }>} */
+  const results = []
+  for (const file of files) {
+    const path = resolve(ctx.io.cwd, file)
+    try {
+      if ((await stat(path)).size > LOCKFILE_MAX_BYTES) throw new Error('Larger than 5 MB.')
+      results.push({ file, report: await ctx.client.scanLockfile(basename(file), await readFile(path, 'utf8')) })
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'rate_limited') throw err
+      results.push({ file, error: message(err) })
+    }
+  }
+  const failed = results.some((r) => r.report?.findings.some((/** @type {any} */ f) => findingFails(ctx, f)))
+  const errored = results.some((r) => r.error)
+  if (ctx.opts.json) {
+    ctx.io.out(JSON.stringify({ results }, null, 2))
+  } else {
+    for (const r of results) {
+      if (r.error) {
+        ctx.io.out(`${ctx.c.bold(r.file)}  ${ctx.c.yellow(r.error)}`)
+        continue
+      }
+      const check = r.report.checks?.vulnerabilities
+      ctx.io.out(`${ctx.c.bold(r.file)}  ${ctx.c.dim(`${plural(r.report.lockfile.packages, 'package')}, ${counts(r.report.summary)}`)}`)
+      for (const line of codeFindingLines(ctx.c, r.file, r.report.findings)) ctx.io.out(line)
+      if (check && check.status !== 'complete') ctx.io.out(ctx.c.yellow(`Vulnerability check ${check.status}${check.reason ? `: ${check.reason}` : '.'}`))
+    }
+  }
+  return failed ? EXIT.failed : errored ? EXIT.error : EXIT.ok
 }
 
 /** @param {Context} ctx */
