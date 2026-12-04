@@ -2,6 +2,12 @@
 
 All notable changes to the Custoden CLI. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.1] - 2026-12-04
+
+### Changed
+
+- Shorter login, logout and help messages.
+
 ## [0.3.0] - 2026-12-04
 
 ### Added

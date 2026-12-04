@@ -93,7 +93,7 @@ With [pre-commit](https://pre-commit.com), add this to `.pre-commit-config.yaml`
 ```yaml
 repos:
   - repo: https://github.com/Custoden/cli
-    rev: v0.3.0
+    rev: v0.3.1
     hooks:
       - id: custoden
 ```
