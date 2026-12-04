@@ -357,6 +357,6 @@ describe('accounts', () => {
     assert.equal(await h.run(['check', 'express']), 0)
     assert.equal(h.calls.at(-1)?.auth, 'Bearer cst_env')
     assert.equal(await h.run(['login']), 0)
-    assert.match(h.out.at(-1) ?? '', /CUSTODEN_API_KEY is set/)
+    assert.match(h.out.at(-1) ?? '', /Using CUSTODEN_API_KEY/)
   })
 })

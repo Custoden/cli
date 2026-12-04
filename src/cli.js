@@ -66,10 +66,8 @@ runs
 login
   --no-browser                Print the approval link without opening a browser
 
-Accounts
-  The API is free. Without an account it is rate limited per IP address. Run custoden login once to
-  connect a free account: no rate limits, a dashboard at https://custoden.com/dashboard, and the
-  Custoden MCP server uses the same connection. In CI, set CUSTODEN_API_KEY to a key from the dashboard.
+Without an account, the API is rate limited per IP address. custoden login removes the limits.
+In CI, set CUSTODEN_API_KEY to a key from https://custoden.com/dashboard.
 
 Docs: https://docs.custoden.com/guides/cli`
 
@@ -257,9 +255,9 @@ export async function main(argv, io = defaultIo()) {
   } catch (err) {
     if (err instanceof UsageError) io.err(`${err.message}\nRun custoden --help for usage.`)
     else if (err instanceof ApiError && err.code === 'rate_limited' && !auth) {
-      io.err(`${err.message} Run custoden login to connect a free account and remove rate limits.`)
+      io.err(`${err.message} Run custoden login to remove rate limits.`)
     } else if (err instanceof ApiError && err.code === 'invalid_api_key') {
-      io.err(c.red(auth?.source === 'env' ? `${err.message} Check CUSTODEN_API_KEY.` : `${err.message} Run custoden login to connect again.`))
+      io.err(c.red(auth?.source === 'env' ? `${err.message} Check CUSTODEN_API_KEY.` : `${err.message} Run custoden login again.`))
     } else io.err(c.red(message(err)))
     return EXIT.error
   }
@@ -670,7 +668,7 @@ const OS_NAMES = /** @type {Record<string, string>} */ ({ darwin: 'macOS', win32
 async function login(ctx) {
   const { io, c } = ctx
   if (ctx.auth?.source === 'env') {
-    io.out('CUSTODEN_API_KEY is set, so the CLI already uses that key. Unset it to sign in with custoden login.')
+    io.out('Using CUSTODEN_API_KEY. Unset it to sign in instead.')
     return EXIT.ok
   }
   if (ctx.auth) {
@@ -685,10 +683,10 @@ async function login(ctx) {
   }
 
   const device = await ctx.client.startLogin('cli', `Custoden CLI on ${OS_NAMES[process.platform] ?? process.platform}`)
-  io.err(`Open this page and approve code ${c.bold(device.user_code)} to connect the Custoden CLI:`)
+  io.err(`Approve code ${c.bold(device.user_code)} at:`)
   io.err(`  ${c.cyan(device.verification_uri_complete)}`)
   if (io.open && io.interactive && !ctx.opts['no-browser']) io.open(device.verification_uri_complete)
-  io.err(c.dim('Waiting for approval...'))
+  io.err(c.dim('Waiting...'))
 
   const sleep = io.sleep ?? ((/** @type {number} */ s) => new Promise((r) => setTimeout(r, s * 1000)))
   const deadline = Date.now() + device.expires_in * 1000
@@ -713,8 +711,6 @@ async function login(ctx) {
       if (ctx.opts.json) io.out(JSON.stringify({ email: result.account.email, credentials: path }, null, 2))
       else {
         io.out(c.green(`Signed in as ${result.account.email}.`))
-        io.out('The CLI and the Custoden MCP server now use this account, without rate limits.')
-        io.out(`See your usage at ${c.cyan('https://custoden.com/dashboard')}.`)
       }
       return EXIT.ok
     }
@@ -727,8 +723,8 @@ async function login(ctx) {
 async function logout(ctx) {
   if (ctx.auth?.source === 'login') await ctx.client.logout(ctx.auth.token).catch(() => null)
   await deleteCredentials(ctx.io.env)
-  ctx.io.out(ctx.auth?.source === 'login' ? 'Signed out. This computer is disconnected from your account.' : 'Not signed in.')
-  if (ctx.auth?.source === 'env') ctx.io.out('CUSTODEN_API_KEY is still set. Unset it to stop using that key.')
+  ctx.io.out(ctx.auth?.source === 'login' ? 'Signed out.' : 'Not signed in.')
+  if (ctx.auth?.source === 'env') ctx.io.out('CUSTODEN_API_KEY is still set.')
   return EXIT.ok
 }
 
@@ -736,7 +732,7 @@ async function logout(ctx) {
 async function whoami(ctx) {
   if (!ctx.auth) {
     if (ctx.opts.json) ctx.io.out(JSON.stringify({ signed_in: false }, null, 2))
-    else ctx.io.out('Not signed in. The API is rate limited per IP address. Run custoden login to connect a free account.')
+    else ctx.io.out('Not signed in. Run custoden login to remove rate limits.')
     return EXIT.ok
   }
   const account = await ctx.client.account(ctx.auth.token)
