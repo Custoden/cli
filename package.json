@@ -1,6 +1,6 @@
 {
   "name": "custoden",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Check npm and PyPI packages, GitHub Actions workflows and CI files for supply chain attacks with the free Custoden API",
   "license": "MIT",
   "type": "module",

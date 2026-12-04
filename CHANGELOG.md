@@ -2,6 +2,18 @@
 
 All notable changes to the Custoden CLI. Versions follow [Semantic Versioning](https://semver.org).
 
+## [0.3.0] - 2026-12-04
+
+### Added
+
+- `custoden login` connects a free Custoden account by approving a code on custoden.com. Signed-in requests have no rate limits, and the connection does not expire.
+- `custoden logout` and `custoden whoami`.
+- `CUSTODEN_API_KEY` sends an API key from the dashboard, for CI and other places without a browser.
+
+### Changed
+
+- When the rate limit is reached, the error suggests `custoden login`.
+
 ## [0.2.0] - 2026-11-30
 
 ### Added
