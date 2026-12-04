@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ApiError, BATCH_SIZE, FILES_BATCH_BYTES, FILES_BATCH_SIZE, LOCKFILE_MAX_BYTES, createClient } from './api.js'
+import { ApiError, BATCH_SIZE, DEFAULT_BASE_URL, FILES_BATCH_BYTES, FILES_BATCH_SIZE, LOCKFILE_MAX_BYTES, createClient } from './api.js'
+import { deleteCredentials, resolveToken, writeCredentials } from './credentials.js'
 import { codeFindingLines, colors, counts, packageErrorLines, packageLines, repoLines, runsLines } from './output.js'
 import { discover, gitChanges, packageKey, selectPackages } from './project.js'
 import { parseRepository, parseSpec } from './specs.js'
@@ -29,6 +30,9 @@ Usage
   custoden workflow [file...]       Analyze GitHub Actions workflow files
   custoden repo <owner/repo>        Scan a public GitHub repository
   custoden runs <owner/repo>        Analyze the workflows that actually ran in a public repository
+  custoden login                    Connect your free Custoden account to remove rate limits
+  custoden logout                   Disconnect this computer from your account
+  custoden whoami                   Show which account the CLI uses
 
 Packages
   express  express@5.1.0  @scope/name@1.0.0  pypi:requests  requests==2.32.3
@@ -59,7 +63,14 @@ install
 runs
   --limit <n>                 Number of recent runs to analyze
 
-The API is free and rate limited per IP address. See https://docs.custoden.com/getting-started/rate-limits
+login
+  --no-browser                Print the approval link without opening a browser
+
+Accounts
+  The API is free. Without an account it is rate limited per IP address. Run custoden login once to
+  connect a free account: no rate limits, a dashboard at https://custoden.com/dashboard, and the
+  Custoden MCP server uses the same connection. In CI, set CUSTODEN_API_KEY to a key from the dashboard.
+
 Docs: https://docs.custoden.com/guides/cli`
 
 /**
@@ -72,6 +83,8 @@ Docs: https://docs.custoden.com/guides/cli`
  * @property {(seconds: number) => Promise<void>} [sleep]
  * @property {(command: string, args: string[]) => Promise<number>} spawn
  * @property {Record<string, string | undefined>} env
+ * @property {(url: string) => void} [open] Opens a link in the default browser.
+ * @property {boolean} [interactive] Whether a person is at the terminal.
  */
 
 /** @returns {Io} */
@@ -91,6 +104,21 @@ export function defaultIo() {
         child.on('exit', (code, signal) => done(code ?? (signal ? 1 : 0)))
       }),
     env: process.env,
+    open: openBrowser,
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+  }
+}
+
+/** @param {string} url */
+function openBrowser(url) {
+  const [command, args] =
+    process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]]
+  try {
+    const child = nodeSpawn(command, args, { stdio: 'ignore', detached: true })
+    child.on('error', () => {})
+    child.unref()
+  } catch {
+    // The link is printed as well, so a missing browser is not an error.
   }
 }
 
@@ -154,6 +182,7 @@ export async function main(argv, io = defaultIo()) {
         pm: { type: 'string' },
         'dry-run': { type: 'boolean' },
         limit: { type: 'string' },
+        'no-browser': { type: 'boolean' },
       },
     })
   } catch (err) {
@@ -173,12 +202,15 @@ export async function main(argv, io = defaultIo()) {
   }
 
   const c = colors(io.color && !opts['no-color'] && !opts.json)
+  const baseUrl = (opts['api-url'] ?? io.env.CUSTODEN_API_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+  const auth = await resolveToken(io.env, baseUrl)
   const client = createClient({
-    baseUrl: opts['api-url'] ?? io.env.CUSTODEN_API_URL,
+    baseUrl,
     userAgent: `custoden-cli/${VERSION} (+https://github.com/Custoden/cli)`,
     fetch: io.fetch,
     sleep: io.sleep,
     log: (m) => io.err(c.dim(m)),
+    token: auth?.token,
   })
 
   try {
@@ -186,6 +218,8 @@ export async function main(argv, io = defaultIo()) {
       io,
       c,
       client,
+      baseUrl,
+      auth,
       opts,
       args,
       passthrough,
@@ -211,13 +245,22 @@ export async function main(argv, io = defaultIo()) {
         return await repo(ctx)
       case 'runs':
         return await runs(ctx)
+      case 'login':
+        return await login(ctx)
+      case 'logout':
+        return await logout(ctx)
+      case 'whoami':
+        return await whoami(ctx)
       default:
         throw new UsageError(`Unknown command "${command}".`)
     }
   } catch (err) {
     if (err instanceof UsageError) io.err(`${err.message}\nRun custoden --help for usage.`)
-    else if (err instanceof ApiError && err.code === 'rate_limited') io.err(`${err.message} The Custoden API is free and rate limited per IP address.`)
-    else io.err(c.red(message(err)))
+    else if (err instanceof ApiError && err.code === 'rate_limited' && !auth) {
+      io.err(`${err.message} Run custoden login to connect a free account and remove rate limits.`)
+    } else if (err instanceof ApiError && err.code === 'invalid_api_key') {
+      io.err(c.red(auth?.source === 'env' ? `${err.message} Check CUSTODEN_API_KEY.` : `${err.message} Run custoden login to connect again.`))
+    } else io.err(c.red(message(err)))
     return EXIT.error
   }
 }
@@ -227,6 +270,8 @@ export async function main(argv, io = defaultIo()) {
  * @property {Io} io
  * @property {Colors} c
  * @property {import('./api.js').Client} client
+ * @property {string} baseUrl
+ * @property {{ token: string, source: 'env' | 'login', email?: string } | null} auth
  * @property {Record<string, any>} opts
  * @property {string[]} args
  * @property {string[]} passthrough
@@ -617,4 +662,86 @@ async function runs(ctx) {
   if (ctx.opts.json) ctx.io.out(JSON.stringify(report, null, 2))
   else for (const line of runsLines(ctx.c, report)) ctx.io.out(line)
   return report.findings.some((/** @type {any} */ f) => findingFails(ctx, f)) ? EXIT.failed : EXIT.ok
+}
+
+const OS_NAMES = /** @type {Record<string, string>} */ ({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' })
+
+/** @param {Context} ctx */
+async function login(ctx) {
+  const { io, c } = ctx
+  if (ctx.auth?.source === 'env') {
+    io.out('CUSTODEN_API_KEY is set, so the CLI already uses that key. Unset it to sign in with custoden login.')
+    return EXIT.ok
+  }
+  if (ctx.auth) {
+    const account = await ctx.client.account(ctx.auth.token).catch((err) => {
+      if (err instanceof ApiError && err.code === 'invalid_api_key') return null
+      throw err
+    })
+    if (account) {
+      io.out(`Already signed in as ${account.email}. Run custoden logout to switch accounts.`)
+      return EXIT.ok
+    }
+  }
+
+  const device = await ctx.client.startLogin('cli', `Custoden CLI on ${OS_NAMES[process.platform] ?? process.platform}`)
+  io.err(`Open this page and approve code ${c.bold(device.user_code)} to connect the Custoden CLI:`)
+  io.err(`  ${c.cyan(device.verification_uri_complete)}`)
+  if (io.open && io.interactive && !ctx.opts['no-browser']) io.open(device.verification_uri_complete)
+  io.err(c.dim('Waiting for approval...'))
+
+  const sleep = io.sleep ?? ((/** @type {number} */ s) => new Promise((r) => setTimeout(r, s * 1000)))
+  const deadline = Date.now() + device.expires_in * 1000
+  let interval = device.interval
+  while (Date.now() < deadline) {
+    await sleep(interval)
+    /** @type {any} */
+    let result
+    try {
+      result = await ctx.client.pollLogin(device.device_code)
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'access_denied') throw new Error('The connection was denied on custoden.com.')
+      if (err instanceof ApiError && err.code === 'expired_device_code') break
+      if (err instanceof ApiError && (err.status === 429 || err.status >= 500 || err.code === 'network_error')) {
+        interval = Math.min(interval * 2, 30)
+        continue
+      }
+      throw err
+    }
+    if (result?.token) {
+      const path = await writeCredentials(io.env, { token: result.token, email: result.account.email, api: ctx.baseUrl })
+      if (ctx.opts.json) io.out(JSON.stringify({ email: result.account.email, credentials: path }, null, 2))
+      else {
+        io.out(c.green(`Signed in as ${result.account.email}.`))
+        io.out('The CLI and the Custoden MCP server now use this account, without rate limits.')
+        io.out(`See your usage at ${c.cyan('https://custoden.com/dashboard')}.`)
+      }
+      return EXIT.ok
+    }
+    if (typeof result?.interval === 'number') interval = result.interval
+  }
+  throw new Error('The code expired before it was approved. Run custoden login again.')
+}
+
+/** @param {Context} ctx */
+async function logout(ctx) {
+  if (ctx.auth?.source === 'login') await ctx.client.logout(ctx.auth.token).catch(() => null)
+  await deleteCredentials(ctx.io.env)
+  ctx.io.out(ctx.auth?.source === 'login' ? 'Signed out. This computer is disconnected from your account.' : 'Not signed in.')
+  if (ctx.auth?.source === 'env') ctx.io.out('CUSTODEN_API_KEY is still set. Unset it to stop using that key.')
+  return EXIT.ok
+}
+
+/** @param {Context} ctx */
+async function whoami(ctx) {
+  if (!ctx.auth) {
+    if (ctx.opts.json) ctx.io.out(JSON.stringify({ signed_in: false }, null, 2))
+    else ctx.io.out('Not signed in. The API is rate limited per IP address. Run custoden login to connect a free account.')
+    return EXIT.ok
+  }
+  const account = await ctx.client.account(ctx.auth.token)
+  const source = ctx.auth.source === 'env' ? 'CUSTODEN_API_KEY' : 'custoden login'
+  if (ctx.opts.json) ctx.io.out(JSON.stringify({ signed_in: true, email: account.email, source }, null, 2))
+  else ctx.io.out(`Signed in as ${account.email} (from ${source}).`)
+  return EXIT.ok
 }

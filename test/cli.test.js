@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
@@ -147,7 +147,7 @@ describe('check', () => {
   it('reports rate limits that are too long to wait for as errors', async () => {
     const h = harness({ status: 429 })
     assert.equal(await h.run(['check', 'express']), 2)
-    assert.match(h.err.join('\n'), /rate limited per IP address/)
+    assert.match(h.err.join('\n'), /custoden login/)
   })
 
   it('rejects unknown commands and flags', async () => {
@@ -271,5 +271,92 @@ describe('lockfile', () => {
     const h = harness()
     assert.equal(await h.run(['lockfile', 'Cargo.lock']), 2)
     assert.equal(h.calls.length, 0)
+  })
+})
+
+describe('accounts', () => {
+  /** @param {Record<string, string>} env */
+  function accountHarness(env) {
+    /** @type {Array<{ url: string, method: string, auth: string | null, body: any }>} */
+    const calls = []
+    /** @type {string[]} */
+    const out = []
+    /** @type {string[]} */
+    const opened = []
+    let polls = 0
+    let revoked = false
+    /** @type {typeof fetch} */
+    const fetch = async (input, init = {}) => {
+      const url = String(input)
+      const headers = /** @type {Record<string, string>} */ (init.headers ?? {})
+      const auth = headers.authorization ?? null
+      calls.push({ url, method: init.method ?? 'GET', auth, body: init.body ? JSON.parse(String(init.body)) : undefined })
+      const json = (/** @type {number} */ status, /** @type {any} */ data) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json' } })
+      if (url.endsWith('/v1/auth/device')) {
+        return json(200, { device_code: 'dev', user_code: 'BCDF-GHJK', verification_uri: 'https://custoden.test/authorize', verification_uri_complete: 'https://custoden.test/authorize?code=BCDF-GHJK&app=cli', expires_in: 600, interval: 3 })
+      }
+      if (url.endsWith('/v1/auth/device/token')) return ++polls < 2 ? json(202, { status: 'pending', interval: 3 }) : json(200, { token: 'cst_test', account: { email: 'me@example.com' } })
+      if (url.endsWith('/v1/auth/logout')) {
+        revoked = true
+        return new Response(null, { status: 204 })
+      }
+      if (url.endsWith('/v1/account')) return auth ? json(200, { email: 'me@example.com' }) : json(401, { error: { code: 'unauthorized', message: 'Sign in.' } })
+      if (url.endsWith('/v1/packages/check')) return json(200, { results: [{ input: { ecosystem: 'npm', name: 'express' }, report: report({ ecosystem: 'npm', name: 'express' }) }] })
+      return json(404, { error: { code: 'not_found', message: 'No such endpoint.' } })
+    }
+    /** @param {string[]} argv @param {Record<string, string>} [extra] */
+    const run = (argv, extra = {}) =>
+      main(argv, {
+        out: (l) => out.push(l),
+        err: () => {},
+        cwd: process.cwd(),
+        color: false,
+        fetch,
+        sleep: async () => {},
+        spawn: async () => 0,
+        env: { CUSTODEN_API_URL: 'https://api.test', ...env, ...extra },
+        open: (url) => opened.push(url),
+        interactive: true,
+      })
+    return { run, calls, out, opened, revoked: () => revoked }
+  }
+
+  it('logs in through the website, sends the saved key, and logs out', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'custoden-config-'))
+    const h = accountHarness({ CUSTODEN_CONFIG_DIR: dir })
+    assert.equal(await h.run(['login']), 0)
+    assert.deepEqual(h.opened, ['https://custoden.test/authorize?code=BCDF-GHJK&app=cli'])
+    assert.equal(h.calls[0].body.client, 'cli')
+    assert.equal(h.calls[0].auth, null)
+    assert.match(h.out.join('\n'), /Signed in as me@example.com/)
+    const file = join(dir, 'credentials.json')
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { token: 'cst_test', email: 'me@example.com', api: 'https://api.test' })
+    if (process.platform !== 'win32') assert.equal(statSync(file).mode & 0o777, 0o600)
+
+    assert.equal(await h.run(['check', 'express']), 0)
+    assert.equal(h.calls.at(-1)?.auth, 'Bearer cst_test')
+
+    assert.equal(await h.run(['whoami']), 0)
+    assert.match(h.out.at(-1) ?? '', /me@example.com \(from custoden login\)/)
+
+    assert.equal(await h.run(['logout']), 0)
+    assert.equal(h.revoked(), true)
+    assert.equal(existsSync(file), false)
+  })
+
+  it('only sends a saved key to the API that issued it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'custoden-config-'))
+    writeFileSync(join(dir, 'credentials.json'), JSON.stringify({ token: 'cst_test', email: 'me@example.com', api: 'https://api.custoden.com' }))
+    const h = accountHarness({ CUSTODEN_CONFIG_DIR: dir })
+    assert.equal(await h.run(['check', 'express']), 0)
+    assert.equal(h.calls.at(-1)?.auth, null)
+  })
+
+  it('prefers CUSTODEN_API_KEY', async () => {
+    const h = accountHarness({ CUSTODEN_API_KEY: 'cst_env' })
+    assert.equal(await h.run(['check', 'express']), 0)
+    assert.equal(h.calls.at(-1)?.auth, 'Bearer cst_env')
+    assert.equal(await h.run(['login']), 0)
+    assert.match(h.out.at(-1) ?? '', /CUSTODEN_API_KEY is set/)
   })
 })

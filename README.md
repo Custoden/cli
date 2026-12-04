@@ -6,7 +6,7 @@ Check npm and PyPI packages, GitHub Actions workflows and CI files for supply ch
 npx custoden check express lodash@4.17.21 requests==2.32.3
 ```
 
-It calls the free [Custoden API](https://docs.custoden.com). No account or API key, and no runtime dependencies. Requires Node.js 20 or later.
+It calls the free [Custoden API](https://docs.custoden.com). No account or API key needed, and no runtime dependencies. Requires Node.js 20 or later.
 
 ## Commands
 
@@ -19,6 +19,9 @@ It calls the free [Custoden API](https://docs.custoden.com). No account or API k
 | `custoden workflow [file...]` | Analyzes GitHub Actions workflows (default: `.github/workflows`) |
 | `custoden repo <owner/repo>` | Scans a public GitHub repository, like [custoden.com/scan](https://custoden.com/scan) |
 | `custoden runs <owner/repo>` | Analyzes the workflows that actually ran, including ones removed or force-pushed away |
+| `custoden login` | Connects a free Custoden account to remove rate limits |
+| `custoden logout` | Disconnects this computer from your account |
+| `custoden whoami` | Shows which account the CLI uses |
 
 Packages are npm by default. Use `pypi:name`, `name==1.2.3` or `--pypi` for PyPI.
 
@@ -58,7 +61,19 @@ npx custoden install -D vitest -- --ignore-scripts
 | `--max-packages <n>` | Most packages to check (default 50) |
 | `--verbose` | Also list packages without findings |
 
-The API is free and [rate limited](https://docs.custoden.com/getting-started/rate-limits) per IP address. The CLI waits when it reaches the per-minute limit. For large projects, `--changed` keeps scans small.
+Without an account, the API is [rate limited](https://docs.custoden.com/getting-started/rate-limits) per IP address and the CLI waits when it reaches the per-minute limit. For large projects, `--changed` keeps scans small, or [sign in](#remove-rate-limits) to remove the limits.
+
+## Remove rate limits
+
+Connect a free account once and the limits are gone. There is nothing to set up and the connection does not expire:
+
+```bash
+npx custoden login
+```
+
+This opens custoden.com, where you sign in with an email code and approve the connection. The CLI saves its key in `~/.config/custoden/credentials.json` (`%APPDATA%\custoden` on Windows), readable only by you, and the [Custoden MCP server](https://github.com/Custoden/mcp) uses the same file. Your [dashboard](https://custoden.com/dashboard) shows what you scanned and lets you disconnect any device.
+
+In CI or other places without a browser, create an API key on the dashboard and set it as `CUSTODEN_API_KEY`. It takes precedence over the saved sign-in. Use `--no-browser` to print the approval link instead of opening it.
 
 ## Check a whole lockfile
 
@@ -106,7 +121,7 @@ For pull requests on GitHub, use the [Custoden GitHub Action](https://github.com
 
 ## Privacy
 
-Package names and versions, lockfiles, workflow files and CI files are analyzed in memory and not stored. See the [privacy policy](https://custoden.com/privacy) and [terms of service](https://custoden.com/terms).
+Package names and versions, lockfiles, workflow files and CI files are analyzed in memory and not stored. When you are signed in, your account keeps daily counts of how much you scanned, not what you scanned. See the [privacy policy](https://custoden.com/privacy) and [terms of service](https://custoden.com/terms).
 
 ## License
 

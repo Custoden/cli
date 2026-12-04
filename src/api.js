@@ -28,6 +28,7 @@ export class ApiError extends Error {
  * @property {(message: string) => void} [log]
  * @property {number} [maxWaitSeconds] Longest single wait for a rate limit or retry before giving up.
  * @property {number} [timeoutMs]
+ * @property {string} [token] Account key. Signed-in requests have no rate limits.
  */
 
 /** @param {ClientOptions} options */
@@ -41,10 +42,11 @@ export function createClient(options) {
 
   /**
    * @param {string} path
-   * @param {{ method?: 'GET' | 'POST', body?: unknown }} [init]
+   * @param {{ method?: 'GET' | 'POST', body?: unknown, token?: string, retry?: boolean }} [init]
    * @returns {Promise<any>}
    */
   async function request(path, init = {}) {
+    const token = init.token ?? options.token
     for (let attempt = 1; ; attempt++) {
       /** @type {Response} */
       let res
@@ -54,6 +56,7 @@ export function createClient(options) {
           headers: {
             accept: 'application/json',
             'user-agent': options.userAgent,
+            ...(token ? { authorization: `Bearer ${token}` } : {}),
             ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
           },
           body: init.body === undefined ? undefined : JSON.stringify(init.body),
@@ -68,13 +71,14 @@ export function createClient(options) {
         throw new ApiError('network_error', timedOut ? 'The Custoden API did not respond in time.' : 'Could not reach the Custoden API.', 0)
       }
 
+      if (res.status === 204) return null
       /** @type {any} */
       const body = await res.json().catch(() => null)
       if (res.ok && body) return body
 
       const error = body?.error ?? {}
       const retryAfter = Number(res.headers.get('retry-after') ?? error.details?.retry_after ?? NaN)
-      if ((res.status === 429 || res.status >= 500) && attempt < 5) {
+      if ((res.status === 429 || res.status >= 500) && attempt < 5 && init.retry !== false) {
         const wait = Number.isFinite(retryAfter) ? retryAfter : 5 * attempt
         if (wait <= maxWait) {
           log(res.status === 429 ? `Rate limit reached, waiting ${wait} seconds.` : `The Custoden API returned HTTP ${res.status}, retrying in ${wait} seconds.`)
@@ -107,6 +111,21 @@ export function createClient(options) {
     scanRepository: (owner, repo) => request(`${repoPath(owner, repo)}/scan`),
     /** @param {string} owner @param {string} repo @param {number} [limit] */
     scanRuns: (owner, repo, limit) => request(`${repoPath(owner, repo)}/runs${limit ? `?limit=${limit}` : ''}`),
+    /**
+     * Starts connecting this tool to an account. The user approves the returned code on custoden.com.
+     * @param {string} client @param {string} name
+     * @returns {Promise<{ device_code: string, user_code: string, verification_uri: string, verification_uri_complete: string, expires_in: number, interval: number }>}
+     */
+    startLogin: (client, name) => request('/v1/auth/device', { method: 'POST', body: { client, name }, token: '', retry: false }),
+    /**
+     * @param {string} deviceCode
+     * @returns {Promise<{ token: string, account: { email: string } } | { status: 'pending', interval: number }>}
+     */
+    pollLogin: (deviceCode) => request('/v1/auth/device/token', { method: 'POST', body: { device_code: deviceCode }, token: '', retry: false }),
+    /** @param {string} token @returns {Promise<{ email: string }>} */
+    account: (token) => request('/v1/account', { token, retry: false }),
+    /** @param {string} token */
+    logout: (token) => request('/v1/auth/logout', { method: 'POST', token, retry: false }),
   }
 }
 
